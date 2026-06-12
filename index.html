@@ -1,0 +1,712 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>PitchScope · F0</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Inter:wght@300;400;500;600&display=swap');
+
+:root {
+  --bg:    #080b10;
+  --panel: #0c1016;
+  --bord:  #19232f;
+  --cyan:  #00e5ff;
+  --green: #39ff14;
+  --amb:   #ffb300;
+  --pink:  #ff4081;
+  --dim:   #2a3a4a;
+  --white: #dde6ee;
+}
+* { box-sizing:border-box; margin:0; padding:0; -webkit-tap-highlight-color:transparent; }
+html,body { background:var(--bg); color:var(--white); font-family:'Inter',sans-serif; height:100%; overflow:hidden; }
+
+#app { display:flex; flex-direction:column; height:100dvh; overflow:hidden; }
+
+/* ── HEADER ── */
+header {
+  display:flex; align-items:center; justify-content:space-between;
+  padding:0 16px; height:44px; flex-shrink:0;
+  border-bottom:1px solid var(--bord);
+}
+.logo { font-family:'Space Mono',monospace; font-size:14px; letter-spacing:.16em; color:var(--cyan); }
+.logo em { color:var(--white); opacity:.35; font-style:normal; }
+
+#status-row { display:flex; align-items:center; gap:6px; font-family:'Space Mono',monospace; font-size:10px; color:var(--dim); }
+#dot { width:7px; height:7px; border-radius:50%; background:var(--dim); transition:background .3s,box-shadow .3s; flex-shrink:0; }
+#dot.live { background:var(--green); box-shadow:0 0 8px var(--green); }
+#dot.play { background:var(--amb);   box-shadow:0 0 8px var(--amb); }
+#dot.err  { background:var(--pink); }
+
+/* ── CANVAS ── */
+#cv-wrap { flex:1; position:relative; overflow:hidden; }
+canvas {
+  position:absolute; top:0; left:0;
+  width:100%; height:100%;
+  display:block;
+}
+
+/* ── FILE STRIP ── */
+#file-strip {
+  display:none; align-items:center; gap:8px;
+  padding:0 14px; height:26px;
+  background:rgba(255,179,0,.05);
+  border-top:1px solid rgba(255,179,0,.12);
+  font-size:10px; color:var(--amb);
+  font-family:'Space Mono',monospace;
+  flex-shrink:0; overflow:hidden;
+}
+#file-strip.show { display:flex; }
+#file-name { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; opacity:.65; }
+#prog-wrap {
+  width:90px; height:4px; background:var(--bord);
+  border-radius:2px; flex-shrink:0; cursor:pointer;
+}
+#prog-bar { height:100%; background:var(--amb); border-radius:2px; width:0%; transition:width .08s linear; }
+
+/* ── CONTROLS ── */
+#controls {
+  flex-shrink:0; background:var(--panel);
+  border-top:1px solid var(--bord);
+  padding:7px 14px 10px;
+  display:flex; flex-direction:column; gap:7px;
+}
+.ctrl-row { display:flex; align-items:center; gap:9px; }
+
+.btn {
+  width:38px; height:38px; flex-shrink:0;
+  border-radius:50%; border:1.5px solid var(--dim);
+  background:transparent; cursor:pointer;
+  display:flex; align-items:center; justify-content:center;
+  transition:all .2s;
+}
+.btn:active { transform:scale(.91); }
+#btn-mic   { border-color:var(--cyan); color:var(--cyan); }
+#btn-file  { border-color:var(--amb);  color:var(--amb);  }
+#btn-pause { border-color:var(--green);color:var(--green); display:none; }
+
+#btn-mic.live  { background:rgba(0,229,255,.1); box-shadow:0 0 12px rgba(0,229,255,.25); }
+#btn-mic.live svg { animation:blink 1.1s ease-in-out infinite; }
+#btn-file.loaded { background:rgba(255,179,0,.1); box-shadow:0 0 12px rgba(255,179,0,.25); }
+#btn-pause.show { display:flex; }
+@keyframes blink { 0%,100%{opacity:1} 50%{opacity:.3} }
+#file-input { display:none; }
+
+/* Readout */
+#readout { margin-left:auto; text-align:right; line-height:1.15; flex-shrink:0; }
+#r-hz   { font-family:'Space Mono',monospace; font-size:18px; color:var(--cyan); }
+#r-note { font-family:'Space Mono',monospace; font-size:11px; color:var(--white); opacity:.45; }
+
+/* Window slider */
+.ctrl-lbl { font-family:'Space Mono',monospace; font-size:9px; letter-spacing:.08em; text-transform:uppercase; color:var(--dim); flex-shrink:0; }
+input[type=range] {
+  -webkit-appearance:none; flex:1; height:3px; border-radius:2px;
+  background:var(--bord); outline:none;
+}
+input[type=range]::-webkit-slider-thumb {
+  -webkit-appearance:none; width:16px; height:16px; border-radius:50%;
+  background:var(--cyan); cursor:pointer; box-shadow:0 0 6px var(--cyan);
+}
+.ctrl-val { font-family:'Space Mono',monospace; font-size:11px; color:var(--cyan); min-width:32px; text-align:right; flex-shrink:0; }
+
+/* ── TOAST ── */
+#toast {
+  position:fixed; bottom:84px; left:50%; transform:translateX(-50%);
+  background:rgba(12,16,22,.96); border:1px solid var(--bord);
+  border-radius:20px; padding:7px 20px;
+  font-size:12px; color:var(--dim);
+  opacity:0; transition:opacity .4s;
+  pointer-events:none; white-space:nowrap; z-index:99;
+}
+#toast.show { opacity:1; }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <header>
+    <div class="logo">PITCH<em>SCOPE</em></div>
+    <div id="status-row">
+      <div id="dot"></div>
+      <span id="status-txt">DEMO</span>
+    </div>
+  </header>
+
+  <div id="cv-wrap">
+    <canvas id="cv"></canvas>
+  </div>
+
+  <div id="file-strip">
+    <span id="play-icon">▶</span>
+    <span id="file-name">—</span>
+    <div id="prog-wrap"><div id="prog-bar"></div></div>
+  </div>
+
+  <div id="controls">
+    <div class="ctrl-row">
+      <!-- Mic -->
+      <button class="btn" id="btn-mic" title="Micrófono en vivo">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+          <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+          <line x1="12" y1="19" x2="12" y2="23"/>
+          <line x1="8"  y1="23" x2="16" y2="23"/>
+        </svg>
+      </button>
+      <!-- File -->
+      <button class="btn" id="btn-file" title="Cargar archivo de audio">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+          <polyline points="14 2 14 8 20 8"/>
+          <line x1="12" y1="18" x2="12" y2="12"/>
+          <line x1="9"  y1="15" x2="15" y2="15"/>
+        </svg>
+      </button>
+      <!-- Pause -->
+      <button class="btn" id="btn-pause" title="Pausar / Reanudar">
+        <svg id="icon-pause" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+          <rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>
+        </svg>
+        <svg id="icon-play" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="display:none">
+          <polygon points="5 3 19 12 5 21 5 3"/>
+        </svg>
+      </button>
+      <input type="file" id="file-input" accept="audio/*">
+
+      <div id="readout">
+        <div id="r-hz">--- Hz</div>
+        <div id="r-note">---</div>
+      </div>
+    </div>
+
+    <div class="ctrl-row">
+      <span class="ctrl-lbl">Ventana</span>
+      <input type="range" id="range-win" min="1" max="10" step="0.5" value="5">
+      <span class="ctrl-val"><span id="val-win">5</span>s</span>
+    </div>
+  </div>
+
+</div>
+<div id="toast"></div>
+
+<script>
+// ══════════════════════════════════════════════════
+//  CONFIG
+// ══════════════════════════════════════════════════
+const MIN_HZ = 50;
+const MAX_HZ = 400;
+const DPR    = window.devicePixelRatio || 1;
+const NOTE_NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+
+// Hz grid lines with labels
+const HZ_MARKS = [50, 75, 100, 125, 150, 175, 200, 250, 300, 350, 400];
+
+// ══════════════════════════════════════════════════
+//  STATE
+// ══════════════════════════════════════════════════
+let windowSec = 5;
+let history   = [];   // {t, hz}
+let nowTime   = 0;
+
+// Mic
+let micCtx, micAn, micBuf, micSrc, micStream, micRunning=false, micRaf;
+
+// File
+let filePitchData=[], fileDuration=0;
+let fileRunning=false, filePaused=false, fileRaf;
+let fileElapsed=0, fileWallStart=0, fileAudioOffset=0, filePtIdx=0;
+let fileAudioCtx=null, fileAudioSrc=null, fileAudioBuf=null;
+
+// Demo
+let demoRunning=false, demoRaf, demoT=0;
+
+// ══════════════════════════════════════════════════
+//  CANVAS
+// ══════════════════════════════════════════════════
+const cv  = document.getElementById('cv');
+const wrap = document.getElementById('cv-wrap');
+
+function resizeCanvas() {
+  cv.width  = wrap.clientWidth  * DPR;
+  cv.height = wrap.clientHeight * DPR;
+}
+window.addEventListener('resize', () => { resizeCanvas(); draw(nowTime); });
+resizeCanvas();
+
+function getCtx() {
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  return ctx;
+}
+const CW = () => cv.clientWidth;
+const CH = () => cv.clientHeight;
+
+// ══════════════════════════════════════════════════
+//  MUSIC UTILS
+// ══════════════════════════════════════════════════
+function hzToMidi(hz)  { return 69 + 12*Math.log2(hz/440); }
+function hzToNote(hz)  {
+  const m=Math.round(hzToMidi(hz));
+  return NOTE_NAMES[((m%12)+12)%12] + (Math.floor(m/12)-1);
+}
+const clamp = (v,a,b) => Math.max(a,Math.min(b,v));
+
+// ══════════════════════════════════════════════════
+//  YIN PITCH DETECTION
+// ══════════════════════════════════════════════════
+function detectPitch(buf, sr) {
+  const half=buf.length>>1, thr=0.15;
+  const d=new Float32Array(half);
+  let run=0; d[0]=1;
+  for (let tau=1; tau<half; tau++) {
+    let s=0;
+    for (let i=0;i<half;i++) { const x=buf[i]-buf[i+tau]; s+=x*x; }
+    run+=s; d[tau]=s*tau/run;
+    if (tau>2 && d[tau]<thr) {
+      while (tau+1<half && d[tau+1]<d[tau]) tau++;
+      const x0=d[tau-1], x1=d[tau], x2=tau+1<half?d[tau+1]:x1;
+      return sr/(tau+(x2-x0)/(2*(2*x1-x2-x0)+1e-9));
+    }
+  }
+  return null;
+}
+
+// ══════════════════════════════════════════════════
+//  SMOOTHING — simple moving average over pitch
+// ══════════════════════════════════════════════════
+function smoothHistory(pts, winMs=60) {
+  if (pts.length<2) return pts;
+  return pts.map((p,i)=>{
+    let sum=0, n=0;
+    for (let j=i; j>=0 && (p.t-pts[j].t)*1000<=winMs; j--) { sum+=pts[j].hz; n++; }
+    return { t:p.t, hz:sum/n };
+  });
+}
+
+// ══════════════════════════════════════════════════
+//  COORDINATE HELPERS
+// ══════════════════════════════════════════════════
+const PAD = { l:44, t:18, r:10, b:20 };
+
+function tx(t, now, w) {
+  return PAD.l + ((t-(now-windowSec))/windowSec)*(w-PAD.l-PAD.r);
+}
+function hy(hz, h) {
+  return PAD.t + (1-(hz-MIN_HZ)/(MAX_HZ-MIN_HZ))*(h-PAD.t-PAD.b);
+}
+
+function windowed(now) {
+  const tMin=now-windowSec;
+  return history.filter(p=>p.t>=tMin);
+}
+
+// ══════════════════════════════════════════════════
+//  DRAW
+// ══════════════════════════════════════════════════
+function draw(now) {
+  const ctx=getCtx(), w=CW(), h=CH();
+
+  // ── Background ──
+  ctx.fillStyle='#060910'; ctx.fillRect(0,0,w,h);
+
+  // ── Hz grid ──
+  ctx.font='9px "Space Mono",monospace'; ctx.textAlign='right';
+  for (const hz of HZ_MARKS) {
+    const y=hy(hz,h);
+    if (y<PAD.t-2||y>h-PAD.b+2) continue;
+
+    const isMain = hz%100===0 || hz===50;
+    ctx.strokeStyle = isMain ? '#223040' : '#151f2a';
+    ctx.lineWidth   = isMain ? .8 : .4;
+    ctx.beginPath(); ctx.moveTo(PAD.l,y); ctx.lineTo(w-PAD.r,y); ctx.stroke();
+
+    ctx.fillStyle = isMain ? '#3a5060' : '#253040';
+    ctx.fillText(hz+'Hz', PAD.l-4, y+3);
+  }
+
+  // ── Time axis ──
+  const step = windowSec<=3 ? 0.5 : windowSec<=6 ? 1 : 2;
+  ctx.font='8px "Space Mono",monospace'; ctx.textAlign='center';
+  for (let dt=0; dt<=windowSec; dt+=step) {
+    const x=PAD.l+(dt/windowSec)*(w-PAD.l-PAD.r);
+    const isMajor = Number.isInteger(dt);
+    ctx.strokeStyle = isMajor ? '#1e2c3a' : '#141e28';
+    ctx.lineWidth   = isMajor ? .7 : .4;
+    ctx.beginPath(); ctx.moveTo(x,PAD.t); ctx.lineTo(x,h-PAD.b+2); ctx.stroke();
+    ctx.fillStyle='#2e4050';
+    ctx.fillText('-'+(windowSec-dt).toFixed(windowSec<=3?1:0)+'s', x, h-4);
+  }
+
+  // ── Pitch area label ──
+  ctx.save();
+  ctx.font='8px "Space Mono",monospace'; ctx.fillStyle='#1e3040'; ctx.textAlign='left';
+  ctx.fillText('F0 · Hz', PAD.l+4, PAD.t-4);
+  ctx.restore();
+
+  // ── Pitch data ──
+  const rawPts = windowed(now);
+  if (!rawPts.length) return;
+
+  const pts = smoothHistory(rawPts);
+
+  const xF = p=>tx(p.t,now,w);
+  const yF = p=>hy(clamp(p.hz,MIN_HZ,MAX_HZ),h);
+
+  // Split into voiced segments (gap > 120ms = unvoiced break)
+  const segments = [];
+  let seg = [pts[0]];
+  for (let i=1; i<pts.length; i++) {
+    if (pts[i].t - pts[i-1].t > 0.12) { segments.push(seg); seg=[]; }
+    seg.push(pts[i]);
+  }
+  segments.push(seg);
+
+  // Draw each segment
+  for (const s of segments) {
+    if (s.length<1) continue;
+
+    // Filled area under curve
+    const grad = ctx.createLinearGradient(0, PAD.t, 0, h-PAD.b);
+    grad.addColorStop(0,   'rgba(0,229,255,.18)');
+    grad.addColorStop(0.5, 'rgba(0,229,255,.06)');
+    grad.addColorStop(1,   'rgba(0,229,255,.0)');
+
+    ctx.beginPath();
+    ctx.moveTo(xF(s[0]), yF(s[0]));
+    for (let i=1;i<s.length;i++) ctx.lineTo(xF(s[i]),yF(s[i]));
+    ctx.lineTo(xF(s[s.length-1]), h-PAD.b);
+    ctx.lineTo(xF(s[0]), h-PAD.b);
+    ctx.closePath();
+    ctx.fillStyle=grad; ctx.fill();
+
+    // Glow line
+    ctx.shadowColor='#00e5ff'; ctx.shadowBlur=10;
+    ctx.strokeStyle='#00e5ff'; ctx.lineWidth=2.2;
+    ctx.lineJoin='round'; ctx.lineCap='round';
+    ctx.beginPath();
+    ctx.moveTo(xF(s[0]),yF(s[0]));
+    for (let i=1;i<s.length;i++) ctx.lineTo(xF(s[i]),yF(s[i]));
+    ctx.stroke();
+    ctx.shadowBlur=0;
+
+    // Small dots at sample positions (raw, not smoothed)
+    ctx.fillStyle='rgba(0,229,255,.4)';
+    for (const p of s) {
+      ctx.beginPath(); ctx.arc(xF(p),yF(p),1.2,0,Math.PI*2); ctx.fill();
+    }
+  }
+
+  // ── Current value indicator ──
+  const last = pts[pts.length-1];
+  if (!last) return;
+  const cx=xF(last), cy=yF(last);
+
+  // Dashed horizontal line to Y axis
+  ctx.strokeStyle='rgba(0,229,255,.2)'; ctx.lineWidth=.8; ctx.setLineDash([3,5]);
+  ctx.beginPath(); ctx.moveTo(PAD.l,cy); ctx.lineTo(cx,cy); ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Bright dot
+  ctx.shadowColor='#00e5ff'; ctx.shadowBlur=16;
+  ctx.fillStyle='#ffffff';
+  ctx.beginPath(); ctx.arc(cx,cy,5,0,Math.PI*2); ctx.fill();
+  ctx.shadowBlur=0;
+
+  // Inline Hz label next to dot
+  const lblX = cx+10 > w-PAD.r-52 ? cx-58 : cx+10;
+  ctx.fillStyle='#00e5ff';
+  ctx.font='bold 10px "Space Mono",monospace'; ctx.textAlign='left';
+  ctx.fillText(last.hz.toFixed(1)+' Hz', lblX, cy-7);
+
+  // Y-axis tick for current value
+  ctx.fillStyle='#00e5ff';
+  ctx.font='bold 9px "Space Mono",monospace'; ctx.textAlign='right';
+  ctx.fillText(last.hz.toFixed(0), PAD.l-4, cy+3);
+
+  // ── Stats overlay (top-right) ──
+  if (rawPts.length > 3) {
+    const hzVals = rawPts.map(p=>p.hz);
+    const mean   = hzVals.reduce((a,b)=>a+b,0)/hzVals.length;
+    const mn     = Math.min(...hzVals), mx=Math.max(...hzVals);
+    const range  = mx-mn;
+    const std    = Math.sqrt(hzVals.map(v=>(v-mean)**2).reduce((a,b)=>a+b,0)/hzVals.length);
+
+    const stats = [
+      { lbl:'MEDIA', val: mean.toFixed(0)+' Hz' },
+      { lbl:'RANGO', val: range.toFixed(0)+' Hz' },
+      { lbl:'σ',     val: std.toFixed(1)+' Hz'   },
+    ];
+
+    const bx=w-PAD.r-80, by=PAD.t+4, bw=78, bh=stats.length*17+8;
+    ctx.fillStyle='rgba(6,9,16,.75)';
+    ctx.strokeStyle='#1e2c3a'; ctx.lineWidth=1;
+    ctx.beginPath(); ctx.roundRect(bx,by,bw,bh,4);
+    ctx.fill(); ctx.stroke();
+
+    ctx.font='8px "Space Mono",monospace';
+    for (let i=0;i<stats.length;i++) {
+      ctx.fillStyle='#2e4050'; ctx.textAlign='left';
+      ctx.fillText(stats[i].lbl, bx+6, by+14+i*17);
+      ctx.fillStyle='#00e5ff'; ctx.textAlign='right';
+      ctx.fillText(stats[i].val, bx+bw-5, by+14+i*17);
+    }
+  }
+}
+
+// ══════════════════════════════════════════════════
+//  DEMO
+// ══════════════════════════════════════════════════
+function startDemo() {
+  demoRunning=true; demoT=0; history=[];
+  setStatus('','DEMO');
+  function tick() {
+    if (!demoRunning) return;
+    demoRaf=requestAnimationFrame(tick);
+    demoT+=0.04;
+    // Simulate a natural speech pitch contour
+    const hz=clamp(
+      160
+      + 55*Math.sin(demoT*.7)
+      + 25*Math.sin(demoT*2.0)
+      + 12*Math.sin(demoT*4.3)
+      + 6 *Math.sin(demoT*9.1),
+      MIN_HZ+5, MAX_HZ-5);
+    history.push({t:demoT,hz});
+    if (history.length>600) history.shift();
+    nowTime=demoT;
+    setReadout(hz); draw(nowTime);
+  }
+  tick();
+}
+function stopDemo() { demoRunning=false; cancelAnimationFrame(demoRaf); }
+
+// ══════════════════════════════════════════════════
+//  MIC
+// ══════════════════════════════════════════════════
+async function startMic() {
+  try {
+    stopAll();
+    micCtx=new (window.AudioContext||window.webkitAudioContext)();
+    const stream=await navigator.mediaDevices.getUserMedia({
+      audio:{ echoCancellation:false, noiseSuppression:false, autoGainControl:false }
+    });
+    micStream=stream;
+    micSrc=micCtx.createMediaStreamSource(stream);
+    micAn=micCtx.createAnalyser(); micAn.fftSize=2048;
+    micBuf=new Float32Array(micAn.fftSize);
+    micSrc.connect(micAn);
+    micRunning=true; history=[];
+    const t0=micCtx.currentTime;
+    setStatus('live','MICRÓFONO');
+    document.getElementById('btn-mic').classList.add('live');
+
+    function tick() {
+      if (!micRunning) return;
+      micRaf=requestAnimationFrame(tick);
+      micAn.getFloatTimeDomainData(micBuf);
+      const hz=detectPitch(micBuf,micCtx.sampleRate);
+      nowTime=micCtx.currentTime-t0;
+      if (hz&&hz>=MIN_HZ&&hz<=MAX_HZ) {
+        history.push({t:nowTime,hz});
+        setReadout(hz);
+      }
+      const cut=nowTime-30;
+      while (history.length&&history[0].t<cut) history.shift();
+      draw(nowTime);
+    }
+    tick();
+  } catch(e) {
+    setStatus('err','SIN MIC');
+    showToast('Permite el acceso al micrófono');
+    startDemo();
+  }
+}
+function stopMic() {
+  micRunning=false; cancelAnimationFrame(micRaf);
+  if(micSrc)   { micSrc.disconnect(); micSrc=null; }
+  if(micStream){ micStream.getTracks().forEach(t=>t.stop()); micStream=null; }
+  if(micCtx)   { micCtx.close(); micCtx=null; }
+  document.getElementById('btn-mic').classList.remove('live');
+}
+
+// ══════════════════════════════════════════════════
+//  FILE — analysis + playback + pause/seek
+// ══════════════════════════════════════════════════
+async function loadAudioFile(file) {
+  stopAll();
+  setStatus('play','ANALIZANDO…');
+  showToast('Analizando audio…', 5000);
+
+  try {
+    const arrBuf  = await file.arrayBuffer();
+    const tmpCtx  = new AudioContext();
+    const decoded = await tmpCtx.decodeAudioData(arrBuf.slice(0));
+    fileAudioBuf  = decoded;
+    await tmpCtx.close();
+
+    // Pitch analysis
+    const sr=decoded.sampleRate, raw=decoded.getChannelData(0);
+    const frameSize=2048, hop=Math.round(sr*0.04);
+    filePitchData=[];
+    for (let off=0; off+frameSize<raw.length; off+=hop) {
+      const hz=detectPitch(raw.slice(off,off+frameSize),sr);
+      if (hz&&hz>=MIN_HZ&&hz<=MAX_HZ) filePitchData.push({t:off/sr,hz});
+    }
+
+    if (!filePitchData.length) { showToast('Sin pitch detectable'); startDemo(); return; }
+
+    fileDuration=decoded.duration;
+    document.getElementById('file-name').textContent=file.name;
+    document.getElementById('file-strip').classList.add('show');
+    document.getElementById('btn-pause').classList.add('show');
+    document.getElementById('btn-file').classList.add('loaded');
+    filePlayFrom(0);
+    showToast('▶ '+file.name.slice(0,30));
+  } catch(e) {
+    console.error(e);
+    showToast('Error al leer el archivo');
+    startDemo();
+  }
+}
+
+function filePlayFrom(fromSec) {
+  if (fileAudioCtx) { fileAudioCtx.close(); fileAudioCtx=null; }
+  fileAudioCtx=new AudioContext();
+  fileAudioSrc=fileAudioCtx.createBufferSource();
+  fileAudioSrc.buffer=fileAudioBuf;
+  fileAudioSrc.connect(fileAudioCtx.destination);
+  fileAudioSrc.start(0, fromSec);
+  fileAudioOffset=fromSec;
+  fileWallStart=performance.now();
+  fileRunning=true; filePaused=false;
+  fileElapsed=fromSec;
+
+  // Reposition pitch index
+  filePtIdx=0;
+  while (filePtIdx<filePitchData.length && filePitchData[filePtIdx].t<fromSec) filePtIdx++;
+
+  // Pre-fill history for the visible window
+  history=[];
+  const winStart=fromSec-windowSec;
+  for (let i=filePtIdx-1; i>=0; i--) {
+    if (filePitchData[i].t<winStart) break;
+    history.unshift({t:filePitchData[i].t,hz:filePitchData[i].hz});
+  }
+
+  setStatus('play','ARCHIVO'); setPauseIcon(false);
+
+  function tick() {
+    if (!fileRunning||filePaused) return;
+    fileRaf=requestAnimationFrame(tick);
+    fileElapsed=fileAudioOffset+(performance.now()-fileWallStart)/1000;
+    nowTime=fileElapsed;
+
+    while (filePtIdx<filePitchData.length && filePitchData[filePtIdx].t<=fileElapsed) {
+      history.push({t:filePitchData[filePtIdx].t,hz:filePitchData[filePtIdx].hz});
+      filePtIdx++;
+    }
+    const cut=fileElapsed-30;
+    while (history.length&&history[0].t<cut) history.shift();
+
+    if (history.length) setReadout(history[history.length-1].hz);
+    document.getElementById('prog-bar').style.width=(Math.min(fileElapsed/fileDuration,1)*100)+'%';
+    draw(nowTime);
+
+    // Loop
+    if (fileElapsed>=fileDuration+0.15) {
+      if (fileAudioCtx) { fileAudioCtx.close(); fileAudioCtx=null; }
+      history=[]; nowTime=0; filePlayFrom(0);
+    }
+  }
+  tick();
+}
+
+function filePause() {
+  if (!fileRunning||filePaused) return;
+  filePaused=true; cancelAnimationFrame(fileRaf);
+  fileElapsed=fileAudioOffset+(performance.now()-fileWallStart)/1000;
+  if (fileAudioCtx) fileAudioCtx.suspend();
+  setPauseIcon(true); setStatus('play','PAUSA');
+}
+function fileResume() {
+  if (!fileRunning||!filePaused) return;
+  if (fileAudioCtx) { fileAudioCtx.close(); fileAudioCtx=null; }
+  filePlayFrom(fileElapsed);
+}
+function stopFile() {
+  fileRunning=false; filePaused=false; cancelAnimationFrame(fileRaf);
+  if (fileAudioCtx) { fileAudioCtx.close(); fileAudioCtx=null; }
+  document.getElementById('btn-file').classList.remove('loaded');
+  document.getElementById('btn-pause').classList.remove('show');
+  document.getElementById('file-strip').classList.remove('show');
+  document.getElementById('prog-bar').style.width='0%';
+  setPauseIcon(false);
+}
+function setPauseIcon(paused) {
+  document.getElementById('icon-pause').style.display=paused?'none':'';
+  document.getElementById('icon-play').style.display=paused?'':'none';
+}
+
+// ══════════════════════════════════════════════════
+//  STOP ALL
+// ══════════════════════════════════════════════════
+function stopAll() { stopDemo(); stopMic(); stopFile(); history=[]; }
+
+// ══════════════════════════════════════════════════
+//  UI HELPERS
+// ══════════════════════════════════════════════════
+function setReadout(hz) {
+  document.getElementById('r-hz').textContent  = hz.toFixed(0)+' Hz';
+  document.getElementById('r-note').textContent = hzToNote(hz);
+}
+function setStatus(cls,txt) {
+  document.getElementById('dot').className=cls;
+  document.getElementById('status-txt').textContent=txt;
+}
+let toastT;
+function showToast(msg,dur=2800) {
+  const el=document.getElementById('toast');
+  el.textContent=msg; el.classList.add('show');
+  clearTimeout(toastT); toastT=setTimeout(()=>el.classList.remove('show'),dur);
+}
+
+// ══════════════════════════════════════════════════
+//  EVENTS
+// ══════════════════════════════════════════════════
+document.getElementById('btn-mic').addEventListener('click',()=>{
+  if (micRunning) { stopMic(); startDemo(); }
+  else startMic();
+});
+document.getElementById('btn-file').addEventListener('click',()=>{
+  if (fileRunning) { stopFile(); startDemo(); }
+  else document.getElementById('file-input').click();
+});
+document.getElementById('btn-pause').addEventListener('click',()=>{
+  if (!fileRunning) return;
+  filePaused ? fileResume() : filePause();
+});
+document.getElementById('file-input').addEventListener('change',e=>{
+  const f=e.target.files[0]; if(f) loadAudioFile(f); e.target.value='';
+});
+// Click progress bar to seek
+document.getElementById('prog-wrap').addEventListener('click',e=>{
+  if (!fileRunning) return;
+  const r=e.currentTarget.getBoundingClientRect();
+  const seekTo=clamp(((e.clientX-r.left)/r.width)*fileDuration,0,fileDuration-0.1);
+  if (fileAudioCtx) { fileAudioCtx.close(); fileAudioCtx=null; }
+  fileElapsed=seekTo; filePaused=false; history=[]; filePlayFrom(seekTo);
+});
+document.getElementById('range-win').addEventListener('input',function(){
+  windowSec=+this.value;
+  document.getElementById('val-win').textContent=this.value;
+});
+
+// ══════════════════════════════════════════════════
+//  BOOT
+// ══════════════════════════════════════════════════
+resizeCanvas();
+startDemo();
+showToast('Demo activa · 🎤 mic · 📁 audio',3200);
+</script>
+</body>
+</html>
